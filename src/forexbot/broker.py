@@ -87,3 +87,9 @@ def update_position(profile: Profile, position_id: str, **changes: object) -> Pr
     profile.position_by_id(position_id)
     positions = tuple(replace(p, **changes) if p.id == position_id else p for p in profile.positions)
     return replace(profile, positions=positions)
+
+
+def drop_position(profile: Profile, position_id: str) -> Profile:
+    """Retire une position sans l'inscrire à l'historique (ordre refusé par le courtier)."""
+    profile.position_by_id(position_id)
+    return replace(profile, positions=tuple(p for p in profile.positions if p.id != position_id))

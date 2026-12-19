@@ -19,10 +19,11 @@ from fastapi.security import APIKeyHeader
 from pydantic import BaseModel, Field, StringConstraints
 
 from forexbot.models import AlertLevel, PositionNotFoundError, RiskSettings, Side
-from forexbot.providers import MAX_COUNT, DataProviderError, build_provider
+from forexbot.mt5_broker import Mt5BrokerError, RealAccountRefusedError
+from forexbot.providers import MAX_COUNT, DataProviderError
 from forexbot.service import BotService, to_jsonable, utc_now_iso
-from forexbot.settings import MIN_API_KEY_LENGTH, load_settings
-from forexbot.store import JsonProfileRepository, ProfileNotFoundError
+from forexbot.settings import MIN_API_KEY_LENGTH, build_service, load_settings
+from forexbot.store import ProfileNotFoundError
 
 logger = logging.getLogger(__name__)
 
@@ -51,6 +52,7 @@ class ProfileIn(BaseModel):
     initial_balance: float = Field(gt=0, le=10_000_000)
     watchlist: list[Annotated[str, StringConstraints(min_length=6, max_length=6)]] = Field(min_length=1, max_length=8)
     risk: RiskIn = Field(default_factory=RiskIn)
+    mt5_demo: bool = False
 
 
 class PositionIn(BaseModel):
@@ -111,6 +113,14 @@ def _register_error_handlers(app: FastAPI) -> None:
     async def _position_not_found(_: Request, exc: PositionNotFoundError) -> JSONResponse:
         return fail(404, str(exc.args[0]))
 
+    @app.exception_handler(RealAccountRefusedError)
+    async def _real_account(_: Request, exc: RealAccountRefusedError) -> JSONResponse:
+        return fail(403, str(exc))
+
+    @app.exception_handler(Mt5BrokerError)
+    async def _mt5_error(_: Request, exc: Mt5BrokerError) -> JSONResponse:
+        return fail(503, str(exc))
+
     @app.exception_handler(DataProviderError)
     async def _data_error(_: Request, exc: DataProviderError) -> JSONResponse:
         return fail(502, str(exc))
@@ -167,7 +177,11 @@ def create_app(service: BotService, api_key: str) -> FastAPI:
     @app.post("/profiles", dependencies=secured, status_code=201)
     def create_profile(body: ProfileIn) -> dict[str, Any]:
         return ok(service.create_profile(body.id, body.name, body.initial_balance, body.watchlist,
-                                         body.risk.to_settings()))
+                                         body.risk.to_settings(), body.mt5_demo))
+
+    @app.get("/mt5/account", dependencies=secured)
+    def mt5_account() -> dict[str, Any]:
+        return ok(service.mt5_account())
 
     @app.get("/profiles/{profile_id}", dependencies=secured)
     def get_profile(profile_id: str) -> dict[str, Any]:
@@ -221,12 +235,7 @@ def create_app_from_env() -> FastAPI:
     load_dotenv()
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s : %(message)s")
     settings = load_settings()
-    service = BotService(
-        JsonProfileRepository(settings.data_dir),
-        build_provider(settings.provider, settings.csv_dir),
-        settings.timeframe,
-        settings.candles,
-    )
+    service = build_service(settings)
     logger.info("Bot prêt : données %s, unité %s, profils dans %s",
                 settings.provider, settings.timeframe, settings.data_dir)
     return create_app(service, settings.api_key)

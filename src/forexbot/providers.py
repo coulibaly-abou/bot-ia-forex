@@ -89,8 +89,13 @@ class MT5Provider:
 
     name = "mt5"
 
+    def __init__(self, symbol_map: dict[str, str] | None = None, suffix: str = "") -> None:
+        self.symbol_map = dict(symbol_map or {})
+        self.suffix = suffix
+
     def get_candles(self, symbol: str, timeframe: str, count: int) -> pd.DataFrame:
         symbol = validate_request(symbol, timeframe, count)
+        broker_name = self.symbol_map.get(symbol, symbol + self.suffix)
         try:
             import MetaTrader5 as mt5
         except ImportError as exc:
@@ -101,7 +106,8 @@ class MT5Provider:
         try:
             frames = {"M15": mt5.TIMEFRAME_M15, "H1": mt5.TIMEFRAME_H1,
                       "H4": mt5.TIMEFRAME_H4, "D1": mt5.TIMEFRAME_D1}
-            rates = mt5.copy_rates_from_pos(symbol, frames[timeframe], 0, count)
+            mt5.symbol_select(broker_name, True)
+            rates = mt5.copy_rates_from_pos(broker_name, frames[timeframe], 0, count)
             if rates is None or len(rates) == 0:
                 raise DataProviderError(f"MT5 n'a renvoyé aucune bougie pour {symbol} : {mt5.last_error()}")
         finally:
@@ -160,12 +166,14 @@ class SyntheticProvider:
         }, index=index)
 
 
-def build_provider(name: str, csv_directory: Path | None = None) -> MarketDataProvider:
+def build_provider(name: str, csv_directory: Path | None = None,
+                   mt5_symbols: dict[str, str] | None = None, mt5_suffix: str = "") -> MarketDataProvider:
     providers = {
         "yahoo": YahooProvider,
-        "mt5": MT5Provider,
         "synthetic": SyntheticProvider,
     }
+    if name == "mt5":
+        return MT5Provider(mt5_symbols, mt5_suffix)
     if name == "csv":
         if csv_directory is None:
             raise ValueError("Le fournisseur CSV a besoin d'un dossier (FOREXBOT_CSV_DIR)")

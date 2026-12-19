@@ -15,10 +15,9 @@ import sys
 from collections.abc import Sequence
 
 from forexbot.models import RiskSettings
-from forexbot.providers import TIMEFRAMES, build_provider
+from forexbot.providers import TIMEFRAMES
 from forexbot.service import BotService, to_jsonable
-from forexbot.settings import load_settings
-from forexbot.store import JsonProfileRepository
+from forexbot.settings import build_service, load_settings
 
 DEMO_PROFILES = (
     ("prudent", "Profil prudent", 5_000.0, ["EURUSD", "GBPUSD", "USDJPY"],
@@ -51,17 +50,16 @@ def _parser() -> argparse.ArgumentParser:
     backtest.add_argument("--candles", type=int, default=1500)
     backtest.add_argument("--full", action="store_true", help="inclure la liste des trades et la courbe")
     sub.add_parser("demo", help="créer les profils de démonstration")
+    sub.add_parser("mt5-check", help="vérifier la connexion au compte DÉMO MetaTrader 5")
+    mt5_profile = sub.add_parser("mt5-profile", help="créer un profil qui passe ses ordres sur le compte démo MT5")
+    mt5_profile.add_argument("--id", default="mt5-demo")
+    mt5_profile.add_argument("--watchlist", default="EURUSD,USDJPY,XAUUSD")
+    mt5_profile.add_argument("--risk", type=float, default=0.5, help="%% du capital risqué par trade")
     return parser
 
 
 def _service(provider_name: str | None) -> BotService:
-    settings = load_settings(require_api_key=False)
-    return BotService(
-        JsonProfileRepository(settings.data_dir),
-        build_provider(provider_name or settings.provider, settings.csv_dir),
-        settings.timeframe,
-        settings.candles,
-    )
+    return build_service(load_settings(require_api_key=False), provider_name)
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -93,6 +91,19 @@ def main(argv: Sequence[str] | None = None) -> int:
             if not service.repository.exists(pid):
                 created.append(service.create_profile(pid, name, balance, watchlist, risk))
         _emit({"created": [p.id for p in created], "profiles": [p.id for p in service.repository.find_all()]})
+    elif args.command == "mt5-check":
+        _emit(service.mt5_account())
+    elif args.command == "mt5-profile":
+        account = service.mt5_account()
+        profile = service.create_profile(args.id, f"Compte démo MT5 {account.login}", account.balance,
+                                         args.watchlist.split(","), RiskSettings(risk_per_trade_pct=args.risk),
+                                         mt5_demo=True)
+        result = {"profil": profile.id, "capital": account.balance, "devise": account.currency,
+                  "serveur": account.server, "paires": profile.watchlist}
+        if account.currency != "USD":
+            result["attention"] = (f"Compte en {account.currency} : le bot compte ses gains en USD, "
+                                   "les montants différeront légèrement de ceux de MT5.")
+        _emit(result)
     return 0
 
 

@@ -2,7 +2,7 @@
 
 ![tests](https://github.com/coulibaly-abou/bot-ia-forex/actions/workflows/tests.yml/badge.svg)
 
-Un bot qui **surveille plusieurs portefeuilles Forex**, **lit la tendance du marché** et **décide quand couper une position**. Tout se passe en **paper trading** : aucun ordre réel n'est envoyé.
+Un bot qui **surveille plusieurs portefeuilles Forex**, **lit la tendance du marché** et **décide quand couper une position**. Il fonctionne en **paper trading** ou sur un **compte démo MetaTrader 5**, et refuse tout compte réel.
 Chaque heure, **n8n** lance un cycle d'analyse. **Claude** explique ensuite les décisions en français et un **e-mail** est envoyé quand il faut agir.
 
 > ⚠️ Projet pédagogique. Simulation uniquement, ce n'est pas un conseil en investissement. Les backtests ci-dessous montrent qu'une stratégie technique simple ne gagne pas sur tous les marchés.
@@ -93,9 +93,26 @@ python -m forexbot backtest XAUUSD --timeframe D1
 python -m forexbot --provider synthetic cycle   # hors ligne
 ```
 
-### Utiliser MetaTrader 5
+### Trader sur un compte DÉMO MetaTrader 5
 
-Installe le terminal MT5 et connecte-toi à un **compte démo**. Ensuite, `pip install -e ".[mt5]"` puis `FOREXBOT_PROVIDER=mt5` dans `.env`. Le bot ne fait que **lire** les cours, il ne passe aucun ordre.
+Le bot peut passer de **vrais ordres sur un compte démo** (argent fictif). Les décisions restent celles du moteur. Le compte MT5 exécute les ordres, et le bot se synchronise avec lui à chaque cycle :
+- avant le cycle, les positions déjà fermées par MT5 (stop ou objectif touché côté serveur) sont reprises au prix réel ;
+- après le cycle, le bot envoie les ouvertures, les coupures et les stops remontés.
+
+1. Installe le terminal MetaTrader 5 sur le PC (Windows) et **connecte-toi toi-même** à ton compte démo, avec le même identifiant que sur ton téléphone. Le bot ne voit jamais ton mot de passe : il réutilise la session ouverte dans le terminal.
+2. `pip install -e ".[mt5]"`
+3. `python -m forexbot mt5-check` affiche le compte et vérifie que c'est bien un compte démo.
+4. `python -m forexbot mt5-profile --watchlist EURUSD,USDJPY,XAUUSD --risk 0.5` crée un profil `mt5-demo` avec le capital du compte.
+5. Si ton courtier nomme les symboles autrement (`GOLD`, `EURUSD.m`…), renseigne `FOREXBOT_MT5_SYMBOLS` ou `FOREXBOT_MT5_SUFFIX` dans `.env`.
+
+Plusieurs garde-fous protègent le compte :
+- **le bot refuse tout ordre si le terminal est connecté à un compte réel** (ou de concours). Cela est vérifié à chaque connexion et couvert par des tests ;
+- si le terminal est fermé, le cycle ne modifie rien et envoie une alerte ;
+- un ordre refusé (marché fermé, par exemple) annule la position côté bot et déclenche une alerte urgente ;
+- si une coupure échoue, l'alerte demande de couper **à la main** dans MT5 ;
+- les ordres du bot portent le numéro magique `20261219` : tes positions manuelles ne sont jamais touchées.
+
+Le terminal doit rester ouvert pendant que le bot tourne. Si le compte n'est pas en USD, les montants du bot (en USD) diffèrent légèrement de ceux de MT5.
 
 ## API
 
@@ -104,13 +121,14 @@ Tous les appels, sauf `/health`, demandent l'en-tête `X-API-Key`.
 | Méthode | Route | Rôle |
 |---|---|---|
 | GET | `/health` | état du service |
-| GET / POST | `/profiles` | lister / créer un profil (`id`, `name`, `initial_balance`, `watchlist`, `risk`) |
+| GET / POST | `/profiles` | lister / créer un profil (`id`, `name`, `initial_balance`, `watchlist`, `risk`, `mt5_demo`) |
 | GET / DELETE | `/profiles/{id}` | lire / supprimer |
 | POST | `/profiles/{id}/positions` | enregistrer une position prise à la main (`symbol`, `side`, `lots`, stop et objectif facultatifs, calculés par ATR sinon) |
 | POST | `/profiles/{id}/reset` | remettre le profil à zéro |
 | GET | `/market/{symbol}/trend?timeframe=D1` | tendance d'une paire |
 | POST | `/cycle` | lancer un cycle (tous les profils ou `{"profile_ids": [...]}`) |
 | POST | `/backtest` | backtest (`symbol`, `timeframe`, `candles`, `risk`) |
+| GET | `/mt5/account` | compte MT5 connecté (refus 403 si ce n'est pas un compte démo) |
 
 Instruments disponibles : EURUSD, GBPUSD, AUDUSD, NZDUSD, USDJPY, USDCHF, USDCAD, XAUUSD (paires contre le dollar, pour un P&L en USD exact).
 
@@ -136,12 +154,13 @@ Comportement : un cycle à la 5ᵉ minute de chaque heure, de 7 h à 22 h, du lu
 ## Tests et qualité
 
 ```bash
-.venv\Scripts\python -m pytest --cov          # 136 tests, couverture 98 %
+.venv\Scripts\python -m pytest --cov          # 166 tests, couverture 98 %
 .venv\Scripts\python -m ruff check src tests
 ```
 
 - **Tests unitaires** : indicateurs, score, taille de position, chaque règle de sortie, courtier fictif, mesures.
 - **Tests d'intégration** : cycle multi-profils, backtest, stockage JSON, API (authentification, validation, erreurs 400/401/404/422/502/500 sans fuite de détails).
+- Le trading démo MT5 est testé avec un faux terminal : ordres, refus d'un compte réel, synchronisation, terminal fermé.
 - Les fournisseurs Yahoo et MT5 sont testés avec des doubles. Aucun accès réseau n'est nécessaire pour les tests.
 
 ## Limites connues

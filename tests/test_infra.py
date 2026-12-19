@@ -123,7 +123,7 @@ class TestProviders:
         times = np.arange(1_700_000_000, 1_700_000_000 + 3600 * 5, 3600)
         rates = pd.DataFrame({"time": times, "open": 1.1, "high": 1.2, "low": 1.0, "close": 1.15}).to_records()
         fake = types.SimpleNamespace(
-            initialize=lambda: True, shutdown=lambda: None, last_error=lambda: (0, "ok"),
+            initialize=lambda: True, shutdown=lambda: None, last_error=lambda: (0, "ok"), symbol_select=lambda *a: True,
             copy_rates_from_pos=lambda *a: rates,
             TIMEFRAME_M15=1, TIMEFRAME_H1=2, TIMEFRAME_H4=3, TIMEFRAME_D1=4,
         )

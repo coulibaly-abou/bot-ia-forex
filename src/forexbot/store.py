@@ -54,6 +54,7 @@ def profile_from_dict(data: dict[str, Any]) -> Profile:
             ClosedTrade(**{**t, "position": _position_from_dict(t["position"])}) for t in data.get("history", [])
         ),
         peak_equity=float(data.get("peak_equity", 0.0)),
+        mt5_demo=bool(data.get("mt5_demo", False)),
     )
 
 

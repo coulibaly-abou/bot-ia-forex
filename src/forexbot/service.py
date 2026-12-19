@@ -13,7 +13,10 @@ from forexbot.backtest import BacktestResult, run_backtest
 from forexbot.broker import open_position
 from forexbot.engine import CycleReport, run_profile_cycle
 from forexbot.instruments import get_instrument
-from forexbot.models import Position, Profile, RiskSettings, Side, TrendReport
+from forexbot.metrics import portfolio_snapshot
+from forexbot.models import Alert, AlertLevel, Position, Profile, RiskSettings, Side, TrendReport
+from forexbot.mt5_broker import AccountView, Mt5BrokerError, TradingBroker
+from forexbot.mt5_sync import apply_after_cycle, reconcile_before_cycle, send_opening
 from forexbot.providers import MarketDataProvider, fetch_all
 from forexbot.risk import initial_stops
 from forexbot.store import JsonProfileRepository, validate_profile_id
@@ -41,20 +44,32 @@ def utc_now_iso() -> str:
 
 class BotService:
     def __init__(self, repository: JsonProfileRepository, provider: MarketDataProvider,
-                 timeframe: str, candle_count: int) -> None:
+                 timeframe: str, candle_count: int, trading_broker: TradingBroker | None = None) -> None:
         self.repository = repository
+        self.trading_broker = trading_broker
         self.provider = provider
         self.timeframe = timeframe
         self.candle_count = candle_count
         self._cycle_lock = threading.Lock()
 
+    def _broker(self) -> TradingBroker:
+        if self.trading_broker is None:
+            raise Mt5BrokerError("Aucun courtier MT5 configuré pour ce service")
+        return self.trading_broker
+
+    def mt5_account(self) -> AccountView:
+        return self._broker().account()
+
     def create_profile(self, profile_id: str, name: str, balance: float, watchlist: list[str],
-                       risk: RiskSettings) -> Profile:
+                       risk: RiskSettings, mt5_demo: bool = False) -> Profile:
         validate_profile_id(profile_id)
         if self.repository.exists(profile_id):
             raise ValueError(f"Le profil {profile_id!r} existe déjà")
+        if mt5_demo:
+            self.mt5_account()  # vérifie dès la création que le terminal est sur un compte DÉMO
         symbols = tuple(dict.fromkeys(get_instrument(s).symbol for s in watchlist))
-        profile = Profile(profile_id, name.strip(), balance, balance, symbols, risk, peak_equity=balance)
+        profile = Profile(profile_id, name.strip(), balance, balance, symbols, risk, peak_equity=balance,
+                          mt5_demo=mt5_demo)
         return self.repository.save(profile)
 
     def trend(self, symbol: str, timeframe: str | None = None) -> TrendReport:
@@ -83,6 +98,11 @@ class BotService:
                 target if target is not None else auto_target,
                 trend.as_of,
             )
+            if profile.mt5_demo:
+                new_profile, alert = send_opening(new_profile, position, self._broker())
+                if alert.level is AlertLevel.URGENT:
+                    raise Mt5BrokerError(alert.message)
+                position = new_profile.position_by_id(position.id)
             self.repository.save(new_profile)
             return position
 
@@ -96,18 +116,39 @@ class BotService:
             reports = []
             for profile in profiles:
                 wanted = set(profile.watchlist) | {p.symbol for p in profile.positions}
-                new_profile, report = run_profile_cycle(
-                    profile,
-                    {s: c for s, c in candles.items() if s in wanted},
-                    self.timeframe,
-                    {s: e for s, e in errors.items() if s in wanted},
-                )
+                own_candles = {s: c for s, c in candles.items() if s in wanted}
+                own_errors = {s: e for s, e in errors.items() if s in wanted}
+                if profile.mt5_demo:
+                    new_profile, report = self._run_mt5_profile(profile, own_candles, own_errors)
+                else:
+                    new_profile, report = run_profile_cycle(profile, own_candles, self.timeframe, own_errors)
                 self.repository.save(new_profile)
                 reports.append(report)
             return reports
 
+    def _run_mt5_profile(self, profile: Profile, candles: dict, errors: dict) -> tuple[Profile, CycleReport]:
+        """Cycle d'un profil branché sur le compte démo MT5. Si MT5 est injoignable, rien ne change."""
+        try:
+            broker = self._broker()
+            broker.account()  # terminal ouvert et compte DÉMO, sinon on ne touche à rien
+            synced, before = reconcile_before_cycle(profile, broker, utc_now_iso())
+            new_profile, report = run_profile_cycle(synced, candles, self.timeframe, errors)
+            new_profile, report = apply_after_cycle(new_profile, report, broker)
+            return new_profile, replace(report, alerts=tuple(before) + report.alerts)
+        except Mt5BrokerError as exc:
+            _, report = run_profile_cycle(profile, candles, self.timeframe, errors)
+            prices = {t.symbol: t.last_price for t in report.trends}
+            frozen = replace(
+                report, decisions=(), opened=(), closed=(), snapshot=portfolio_snapshot(profile, prices),
+                alerts=(Alert(AlertLevel.URGENT, "*", f"MT5 indisponible, aucun ordre passé ce cycle : {exc}"),),
+                errors=report.errors + (str(exc),),
+            )
+            return profile, frozen
+
     def reset_profile(self, profile_id: str) -> Profile:
         profile = self.repository.find_by_id(profile_id)
+        if any(p.broker_ticket is not None for p in profile.positions):
+            raise ValueError("Des positions sont ouvertes sur le compte démo MT5 : ferme-les d'abord")
         fresh = replace(profile, balance=profile.initial_balance, positions=(), history=(),
                         peak_equity=profile.initial_balance)
         return self.repository.save(fresh)

@@ -77,6 +77,7 @@ class Position:
     opened_at: str
     last_checked_at: str
     bars_held: int = 0
+    broker_ticket: int | None = None
 
     @property
     def initial_risk(self) -> float:
@@ -104,6 +105,7 @@ class Profile:
     positions: tuple[Position, ...] = ()
     history: tuple[ClosedTrade, ...] = ()
     peak_equity: float = 0.0
+    mt5_demo: bool = False
 
     def position_by_id(self, position_id: str) -> Position:
         for position in self.positions:
