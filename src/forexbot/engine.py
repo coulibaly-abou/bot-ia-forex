@@ -97,7 +97,13 @@ def try_entry(profile: Profile, trend: TrendReport) -> tuple[Profile, Position |
         return profile, None, signal
     new_profile, position = open_position(profile, trend.symbol, signal.side, lots, signal.entry_price,
                                           signal.stop_loss, signal.take_profit, trend.as_of)
-    return new_profile, position, signal
+    new_profile = record_entry_context(new_profile, position.id, trend)
+    return new_profile, new_profile.position_by_id(position.id), signal
+
+
+def record_entry_context(profile: Profile, position_id: str, trend: TrendReport) -> Profile:
+    """Mémorise l'état du marché à l'entrée, pour le journal de trades."""
+    return update_position(profile, position_id, entry_score=trend.score, entry_rsi=trend.rsi, entry_adx=trend.adx)
 
 
 def entries_blocked_by_drawdown(profile: Profile, prices: Mapping[str, float]) -> float | None:

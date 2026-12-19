@@ -78,6 +78,9 @@ class Position:
     last_checked_at: str
     bars_held: int = 0
     broker_ticket: int | None = None
+    entry_score: int | None = None
+    entry_rsi: float | None = None
+    entry_adx: float | None = None
 
     @property
     def initial_risk(self) -> float:

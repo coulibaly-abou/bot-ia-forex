@@ -1,5 +1,8 @@
 """Instruments Forex pris en charge et calcul des gains/pertes en dollars.
 
+Les spreads « typiques » (en pips) sont des ordres de grandeur de compte standard,
+utilisés pour rendre le backtest réaliste ; ils varient selon le courtier et l'heure.
+
 Seules les paires dont le dollar est la devise de base ou de cotation sont
 acceptées : le P&L se convertit alors exactement en USD sans autre cours.
 """
@@ -26,19 +29,24 @@ class Instrument:
     pip_size: float
     contract_size: float
     yahoo_ticker: str
+    typical_spread_pips: float = 1.0
+
+    @property
+    def spread_price(self) -> float:
+        return self.typical_spread_pips * self.pip_size
 
 
 INSTRUMENTS: dict[str, Instrument] = {
     inst.symbol: inst
     for inst in (
-        Instrument("EURUSD", "EUR", "USD", 0.0001, 100_000, "EURUSD=X"),
-        Instrument("GBPUSD", "GBP", "USD", 0.0001, 100_000, "GBPUSD=X"),
-        Instrument("AUDUSD", "AUD", "USD", 0.0001, 100_000, "AUDUSD=X"),
-        Instrument("NZDUSD", "NZD", "USD", 0.0001, 100_000, "NZDUSD=X"),
-        Instrument("USDJPY", "USD", "JPY", 0.01, 100_000, "JPY=X"),
-        Instrument("USDCHF", "USD", "CHF", 0.0001, 100_000, "CHF=X"),
-        Instrument("USDCAD", "USD", "CAD", 0.0001, 100_000, "CAD=X"),
-        Instrument("XAUUSD", "XAU", "USD", 0.01, 100, "GC=F"),
+        Instrument("EURUSD", "EUR", "USD", 0.0001, 100_000, "EURUSD=X", 1.0),
+        Instrument("GBPUSD", "GBP", "USD", 0.0001, 100_000, "GBPUSD=X", 1.5),
+        Instrument("AUDUSD", "AUD", "USD", 0.0001, 100_000, "AUDUSD=X", 1.4),
+        Instrument("NZDUSD", "NZD", "USD", 0.0001, 100_000, "NZDUSD=X", 1.8),
+        Instrument("USDJPY", "USD", "JPY", 0.01, 100_000, "JPY=X", 1.2),
+        Instrument("USDCHF", "USD", "CHF", 0.0001, 100_000, "CHF=X", 1.6),
+        Instrument("USDCAD", "USD", "CAD", 0.0001, 100_000, "CAD=X", 1.8),
+        Instrument("XAUUSD", "XAU", "USD", 0.01, 100, "GC=F", 30.0),
     )
 }
 

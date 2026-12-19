@@ -51,27 +51,31 @@ Le moteur (`engine.py`) est **pur** : il reçoit des bougies et renvoie un nouve
 
 ## Résultats de backtest (données Yahoo réelles, 2 300 bougies, capital 10 000 $, risque 1 % par trade)
 
-Les frais et le spread ne sont pas modélisés, ce qui rend ces résultats **optimistes**.
+Le **spread** est compté par défaut : chaque entrée se fait au prix dégradé d'un spread typique (1 pip sur EURUSD, 30 centimes sur l'or…). Le swap (frais de nuit) ne l'est pas. `--sans-frais` donne le résultat optimiste, pour comparer.
 
-| Unité | Paire | Trades | % gagnants | Facteur de profit | Rendement | Baisse max |
-|---|---|---|---|---|---|---|
-| **D1** | EURUSD | 57 | 42,1 | 1,15 | +3,75 % | 7,91 % |
-| **D1** | GBPUSD | 63 | 34,9 | 1,00 | +0,07 % | 7,83 % |
-| **D1** | USDJPY | 65 | 52,3 | 1,68 | +18,14 % | 4,61 % |
-| **D1** | AUDUSD | 40 | 42,5 | 0,84 | −3,62 % | 10,07 % |
-| **D1** | XAUUSD | 58 | 53,4 | 1,70 | +14,12 % | 6,32 % |
-| H4 | EURUSD | 52 | 30,8 | 0,68 | −9,11 % | 10,65 % |
-| H4 | XAUUSD | 66 | 53,0 | 1,83 | +18,28 % | 5,11 % |
-| H1 | EURUSD | 51 | 29,4 | 0,84 | −4,97 % | 10,76 % |
-| H1 | USDJPY | 33 | 21,2 | 0,51 | −9,95 % | 10,18 % |
+R = résultat d'un trade divisé par le risque pris au départ. Un **R moyen positif** signifie que la stratégie gagne en moyenne plus qu'elle ne risque.
+
+| Unité | Paire | Trades | % gagnants | Facteur de profit | R moyen | Rendement avec spread | Sans spread | Baisse max |
+|---|---|---|---|---|---|---|---|---|
+| **D1** | EURUSD | 52 | 42,3 | 1,18 | +0,10 | +4,33 % | +4,80 % | 7,89 % |
+| **D1** | GBPUSD | 57 | 35,1 | 0,99 | −0,00 | −0,18 % | +0,25 % | 7,50 % |
+| **D1** | USDJPY | 60 | 51,7 | 1,67 | +0,29 | +16,86 % | +17,64 % | 4,44 % |
+| **D1** | AUDUSD | 35 | 40,0 | 0,74 | −0,17 | −5,38 % | −5,09 % | 10,39 % |
+| **D1** | XAUUSD | 53 | 50,9 | 1,64 | +0,29 | +11,60 % | +11,88 % | 6,51 % |
+| H4 | EURUSD | 46 | 28,3 | 0,65 | −0,22 | −9,62 % | +0,11 % | 10,64 % |
+| H4 | XAUUSD | 59 | 57,6 | 2,19 | +0,43 | +20,96 % | +21,91 % | 3,18 % |
+| H1 | EURUSD | 39 | 33,3 | 0,86 | −0,08 | −3,65 % | −4,87 % | 10,36 % |
+| H1 | USDJPY | 33 | 27,3 | 0,56 | −0,30 | −10,04 % | −10,00 % | 10,34 % |
 
 Ce qu'on en retient :
-- l'unité **journalière (D1)** est la plus robuste, c'est le réglage par défaut ;
+- l'unité **journalière (D1)** est la plus robuste, c'est le réglage par défaut. Les trades y durent plusieurs jours, donc le spread ne coûte que 0,3 à 0,8 point ;
+- sur les petites unités, le spread pèse lourd : en H4, EURUSD passe de l'équilibre (+0,11 %) à −9,62 % une fois le spread compté ;
+- 35 à 60 trades par paire, c'est encore peu : ces chiffres sont indicatifs, pas une preuve ;
 - en H1 et H4, le bruit du marché déclenche trop de faux signaux ;
 - le **coupe-circuit** plafonne la perte vers 10 % : sans lui, les pires paires perdaient jusqu'à 18 % ;
 - une fois le coupe-circuit déclenché, le profil ne prend plus de position tant qu'il n'est pas réinitialisé (`POST /profiles/{id}/reset`). C'est voulu.
 
-Pour reproduire : `python -m forexbot backtest XAUUSD --timeframe D1 --candles 2500`.
+Pour reproduire : `python -m forexbot --provider yahoo backtest XAUUSD --timeframe D1 --candles 2300` (ajouter `--sans-frais` pour la version optimiste). Les chiffres bougent un peu d'un jour à l'autre, car Yahoo renvoie toujours les 2 300 dernières bougies.
 
 ## Installation (Windows)
 
@@ -90,6 +94,8 @@ lancer_bot.bat                                  # API sur http://127.0.0.1:8010
 python -m forexbot trend EURUSD                 # tendance actuelle expliquée
 python -m forexbot cycle                        # un cycle d'analyse sur tous les profils
 python -m forexbot backtest XAUUSD --timeframe D1
+python -m forexbot performance                  # bilan : R moyen, espérance, par paire et par type de sortie
+python -m forexbot journal --profile mt5-demo --csv journal.csv   # journal des trades (ouvrable dans Excel)
 python -m forexbot --provider synthetic cycle   # hors ligne
 ```
 
@@ -127,7 +133,10 @@ Tous les appels, sauf `/health`, demandent l'en-tête `X-API-Key`.
 | POST | `/profiles/{id}/reset` | remettre le profil à zéro |
 | GET | `/market/{symbol}/trend?timeframe=D1` | tendance d'une paire |
 | POST | `/cycle` | lancer un cycle (tous les profils ou `{"profile_ids": [...]}`) |
-| POST | `/backtest` | backtest (`symbol`, `timeframe`, `candles`, `risk`) |
+| POST | `/backtest` | backtest (`symbol`, `timeframe`, `candles`, `risk`, `include_costs`) |
+| GET | `/performance` | bilan de tous les profils (R moyen, espérance, par paire, par type de sortie, fiabilité) |
+| GET | `/profiles/{id}/performance` | bilan d'un profil |
+| GET | `/profiles/{id}/journal` | journal des trades clôturés, avec le contexte d'entrée (score, RSI, ADX) |
 | GET | `/mt5/account` | compte MT5 connecté (refus 403 si ce n'est pas un compte démo) |
 
 Instruments disponibles : EURUSD, GBPUSD, AUDUSD, NZDUSD, USDJPY, USDCHF, USDCAD, XAUUSD (paires contre le dollar, pour un P&L en USD exact).
@@ -141,20 +150,22 @@ curl -X POST http://127.0.0.1:8010/profiles -H "X-API-Key: <cle>" -H "Content-Ty
 
 ## Workflow n8n
 
-1. `python n8n/construire_workflow.py --email ton@adresse.fr` génère `n8n/workflow_bot_forex.local.json` (ce fichier n'est pas versionné). La version publique `workflow_bot_forex.json` utilise une adresse fictive.
+1. `python n8n/construire_workflow.py --email ton@adresse.fr` génère les deux workflows : `n8n/workflow_bot_forex.local.json` et `n8n/workflow_performance_hebdo.local.json` (non versionnés). Les versions publiques utilisent une adresse fictive.
 2. Dans n8n, crée trois credentials :
    - **Header Auth** « Bot Forex (clé API) », avec `X-API-Key` et ta clé ;
    - **Anthropic** ;
    - **SMTP**.
-3. Importe le JSON, puis clique sur **Publish**.
+3. Importe les deux JSON, puis clique sur **Publish** pour chacun.
 4. Depuis le conteneur n8n, l'API est jointe à l'adresse `http://host.docker.internal:8010`. Elle reste liée à `127.0.0.1`, donc invisible depuis le réseau local.
 
 Comportement : un cycle à la 5ᵉ minute de chaque heure, de 7 h à 22 h, du lundi au vendredi. Un e-mail part seulement s'il y a une alerte, une ouverture ou une coupure, plus un récap à 18 h. Si l'API est éteinte, un seul e-mail d'erreur est envoyé par jour.
 
+Le second workflow envoie **chaque vendredi à 22 h 30** un bilan de performance : tableaux par paire et par type de sortie, et un commentaire de Claude qui rappelle la taille de l'échantillon (sous 30 trades, le hasard domine ; il en faut environ 100 pour conclure).
+
 ## Tests et qualité
 
 ```bash
-.venv\Scripts\python -m pytest --cov          # 166 tests, couverture 98 %
+.venv\Scripts\python -m pytest --cov          # 190 tests, couverture 98 %
 .venv\Scripts\python -m ruff check src tests
 ```
 
@@ -165,7 +176,7 @@ Comportement : un cycle à la 5ᵉ minute de chaque heure, de 7 h à 22 h, du lu
 
 ## Limites connues
 
-- Pas de frais, de spread ni de swap dans la simulation.
+- Le spread est un spread typique fixe, pas le spread réel du moment. Le swap et les commissions ne sont pas comptés.
 - Une seule position par paire et par profil. Pas de sortie partielle.
 - Les cours Yahoo sont indicatifs et légèrement décalés. Pour l'or, c'est le contrat à terme `GC=F` qui sert d'approximation du comptant.
 - Le stockage JSON convient pour quelques profils. Au-delà, il faudrait une base de données.

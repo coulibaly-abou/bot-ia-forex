@@ -1,0 +1,257 @@
+{
+  "id": "BotForexPerf0001",
+  "name": "Bot IA Forex — bilan de performance hebdo (simulation)",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "30 22 * * 5"
+            }
+          ]
+        }
+      },
+      "id": "151ed72a-6cc7-5108-b876-523ff6c11679",
+      "name": "Vendredi 22 h 30",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        0
+      ]
+    },
+    {
+      "parameters": {},
+      "id": "0deb8a3b-237c-5a7b-8373-5f7fb6babdd8",
+      "name": "Test manuel",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        200
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "return [{ json: {\n  bot_url: 'http://host.docker.internal:8010',\n  destinataire: 'ton.adresse@exemple.com',\n  heure_recap: 18,\n  modele: 'claude-haiku-5-5'\n} }];"
+      },
+      "id": "3f6bfcdb-b9c7-5eeb-80d9-976572320432",
+      "name": "Paramètres",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        220,
+        100
+      ]
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "={{ $json.bot_url }}/performance",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "options": {
+          "timeout": 60000
+        }
+      },
+      "id": "9b2a6bd8-79ce-58cf-a9be-aef0a80d9de2",
+      "name": "Lire la performance",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        440,
+        100
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "ForexBotApiKey01",
+          "name": "Bot Forex (clé API)"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 2,
+      "waitBetweenTries": 5000,
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "const p = $('Paramètres').first().json;\nconst r = $input.first().json;\nif (!r || r.success !== true) {\n  return [{ json: { ...p, erreur: (r && (r.error || r.message)) || 'Bot injoignable', claude: null } }];\n}\nconst d = r.data;\nconst stat = s => ({ trades: s.trades, gagnants_pct: s.win_rate_pct, profit_factor: s.profit_factor,\n  resultat_usd: s.total_pnl_usd, esperance_usd_par_trade: s.expectancy_usd, r_moyen: s.avg_r });\nconst resume = d.profiles.map(x => ({\n  profil: x.profile_name, compte_mt5_demo: x.mt5_demo, performance_pct: x.return_pct,\n  pire_baisse_pct: x.max_drawdown_pct, global: stat(x.stats),\n  par_paire: Object.fromEntries(Object.entries(x.by_symbol).map(([k, v]) => [k, stat(v)])),\n  par_type_de_sortie: Object.fromEntries(Object.entries(x.by_exit).map(([k, v]) => [k, stat(v)])),\n  fiabilite: x.reliability,\n}));\nconst consignes = `Tu commentes le bilan de performance d'un bot de trading Forex en SIMULATION (compte démo, aucun argent réel).\nEn français simple, pour un débutant, en 200 mots maximum :\n- ce qui marche et ce qui ne marche pas (paires, types de sortie), en t'appuyant sur le R moyen et l'espérance ;\n- rappelle clairement la fiabilité : sous 30 trades le hasard domine, il en faut environ 100 pour conclure ;\n- une seule piste d'amélioration prudente, à tester d'abord en backtest.\nRègles : n'invente aucun chiffre absent des données, ne promets aucun gain. Texte simple : listes avec « - », gras avec **,\ntermine par : « Simulation uniquement — ce n'est pas un conseil en investissement. »`;\nconst claude = {\n  model: p.modele, max_tokens: 1000,\n  ...(p.modele.startsWith('claude-haiku') ? { thinking: { type: 'disabled' } } : {}),\n  system: consignes,\n  messages: [{ role: 'user', content: 'Bilan cumulé depuis le début :\\n' + JSON.stringify(resume, null, 1) }],\n};\nreturn [{ json: { ...p, erreur: null, donnees: d, claude } }];"
+      },
+      "id": "a1dde5c7-1dd2-5500-82ef-9fb9a9ca16d6",
+      "name": "Préparer le bilan",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        660,
+        100
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.anthropic.com/v1/messages",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "anthropicApi",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "anthropic-version",
+              "value": "2023-06-01"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.claude || {}) }}",
+        "options": {
+          "timeout": 120000
+        }
+      },
+      "id": "263d4fc7-660f-5a0f-afd6-5196b615582c",
+      "name": "Claude commente",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        880,
+        100
+      ],
+      "credentials": {
+        "anthropicApi": {
+          "id": "AnthropicApiKey01",
+          "name": "Anthropic (clé API)"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000,
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "const prep = $('Préparer le bilan').first().json;\nconst c = $input.first().json || {};\nconst esc = s => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');\nconst texteIA = (c.content || []).filter(b => b.type === 'text').map(b => b.text).join('').trim();\n// Markdown simple de Claude -> HTML (le texte est échappé avant).\nconst md = bloc => {\n  const lignes = esc(bloc).split('\\n').map(l => l.replace(/\\*\\*(.+?)\\*\\*/g, '<b>$1</b>').replace(/^#+\\s*/, ''));\n  const puces = lignes.filter(l => /^\\s*[-*]\\s+/.test(l));\n  if (puces.length === lignes.length) return '<ul>' + lignes.map(l => '<li>' + l.replace(/^\\s*[-*]\\s+/, '') + '</li>').join('') + '</ul>';\n  if (puces.length && !/^\\s*[-*]\\s+/.test(lignes[0])) {\n    return '<p>' + lignes[0] + '</p><ul>' + lignes.slice(1).map(l => '<li>' + l.replace(/^\\s*[-*]\\s+/, '') + '</li>').join('') + '</ul>';\n  }\n  return '<p>' + lignes.join('<br>') + '</p>';\n};\nif (prep.erreur) {\n  return [{ json: { destinataire: prep.destinataire, sujet: '[Bot Forex] Bilan hebdo impossible (bot injoignable)',\n    html: `<p>Le bilan n'a pas pu être calculé : <b>${esc(prep.erreur)}</b></p>` } }];\n}\nconst fmt = v => v == null ? '—' : v;\nconst ligne = (nom, s) => `<tr><td>${esc(nom)}</td><td>${s.trades}</td><td>${s.win_rate_pct} %</td><td>${fmt(s.profit_factor)}</td>\n<td>${s.total_pnl_usd.toFixed(2)} $</td><td>${s.expectancy_usd.toFixed(2)} $</td><td>${fmt(s.avg_r)}</td></tr>`;\nconst entete = '<tr><th></th><th>Trades</th><th>Gagnants</th><th>Profit factor</th><th>Résultat</th><th>Espérance / trade</th><th>R moyen</th></tr>';\nconst table = (titre, groupes) => {\n  const lignes = Object.entries(groupes).map(([k, v]) => ligne(k, v)).join('');\n  return lignes ? `<h4>${titre}</h4><table border=\"1\" cellpadding=\"4\" style=\"border-collapse:collapse;font-size:13px\">${entete}${lignes}</table>` : '';\n};\nconst profils = prep.donnees.profiles.map(x => `<h3>${esc(x.profile_name)}${x.mt5_demo ? ' (MT5 démo)' : ''} —\n${x.return_pct >= 0 ? '+' : ''}${x.return_pct} % · pire baisse ${x.max_drawdown_pct} %</h3>\n<p><i>${esc(x.reliability)}</i></p>\n${table('Global', { 'Tous les trades': x.stats })}${table('Par paire', x.by_symbol)}${table('Par type de sortie', x.by_exit)}`).join('<hr>');\nconst commentaire = texteIA ? texteIA.split(/\\n{2,}/).map(md).join('') : '<p><i>Commentaire IA indisponible.</i></p>';\nreturn [{ json: { destinataire: prep.destinataire, sujet: '[Bot Forex] Bilan de performance de la semaine',\n  html: `<div style=\"font-family:Arial,sans-serif;max-width:760px\">\n<h2>Bot IA Forex — bilan de performance</h2>\n<p style=\"font-size:13px\">R = résultat divisé par le risque pris au départ (+2 R : gagné deux fois la mise risquée).\nL'espérance est le gain moyen par trade ; elle doit rester positive sur un grand nombre de trades.</p>\n<h3>Lecture de l'IA</h3>${commentaire}<hr>${profils}\n<p style=\"color:#777;font-size:12px\">Simulation uniquement (compte démo). Ce n'est pas un conseil en investissement.</p>\n</div>` } }];"
+      },
+      "id": "8e202908-4a9c-533b-a785-1678765f7d55",
+      "name": "Composer le bilan",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1100,
+        100
+      ]
+    },
+    {
+      "parameters": {
+        "fromEmail": "Bot IA Forex <ton.adresse@exemple.com>",
+        "toEmail": "={{ $json.destinataire }}",
+        "subject": "={{ $json.sujet }}",
+        "emailFormat": "html",
+        "html": "={{ $json.html }}",
+        "options": {
+          "appendAttribution": false
+        }
+      },
+      "id": "651f1980-106e-520b-82a2-a3e1e701db24",
+      "name": "Envoyer le bilan",
+      "type": "n8n-nodes-base.emailSend",
+      "typeVersion": 2.1,
+      "position": [
+        1320,
+        100
+      ],
+      "credentials": {
+        "smtp": {
+          "id": "GmailSmtp00000001",
+          "name": "Gmail SMTP (envoi récap)"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Vendredi 22 h 30": {
+      "main": [
+        [
+          {
+            "node": "Paramètres",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Test manuel": {
+      "main": [
+        [
+          {
+            "node": "Paramètres",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Paramètres": {
+      "main": [
+        [
+          {
+            "node": "Lire la performance",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Lire la performance": {
+      "main": [
+        [
+          {
+            "node": "Préparer le bilan",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Préparer le bilan": {
+      "main": [
+        [
+          {
+            "node": "Claude commente",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Claude commente": {
+      "main": [
+        [
+          {
+            "node": "Composer le bilan",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Composer le bilan": {
+      "main": [
+        [
+          {
+            "node": "Envoyer le bilan",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "Europe/Paris"
+  },
+  "pinData": {},
+  "active": false
+}

@@ -20,6 +20,7 @@ from pydantic import BaseModel, Field, StringConstraints
 
 from forexbot.models import AlertLevel, PositionNotFoundError, RiskSettings, Side
 from forexbot.mt5_broker import Mt5BrokerError, RealAccountRefusedError
+from forexbot.performance import journal_rows, performance_report
 from forexbot.providers import MAX_COUNT, DataProviderError
 from forexbot.service import BotService, to_jsonable, utc_now_iso
 from forexbot.settings import MIN_API_KEY_LENGTH, build_service, load_settings
@@ -73,6 +74,7 @@ class BacktestIn(BaseModel):
     candles: int = Field(1500, ge=300, le=MAX_COUNT)
     initial_balance: float = Field(10_000.0, gt=0, le=10_000_000)
     risk: RiskIn = Field(default_factory=RiskIn)
+    include_costs: bool = True
 
 
 def ok(data: Any) -> dict[str, Any]:
@@ -179,6 +181,19 @@ def create_app(service: BotService, api_key: str) -> FastAPI:
         return ok(service.create_profile(body.id, body.name, body.initial_balance, body.watchlist,
                                          body.risk.to_settings(), body.mt5_demo))
 
+    @app.get("/performance", dependencies=secured)
+    def performance_all() -> dict[str, Any]:
+        return ok({"generated_at": utc_now_iso(),
+                   "profiles": [performance_report(p) for p in service.repository.find_all()]})
+
+    @app.get("/profiles/{profile_id}/performance", dependencies=secured)
+    def performance_one(profile_id: str) -> dict[str, Any]:
+        return ok(performance_report(service.repository.find_by_id(profile_id)))
+
+    @app.get("/profiles/{profile_id}/journal", dependencies=secured)
+    def journal(profile_id: str) -> dict[str, Any]:
+        return ok(journal_rows(service.repository.find_by_id(profile_id)))
+
     @app.get("/mt5/account", dependencies=secured)
     def mt5_account() -> dict[str, Any]:
         return ok(service.mt5_account())
@@ -223,7 +238,7 @@ def create_app(service: BotService, api_key: str) -> FastAPI:
     @app.post("/backtest", dependencies=secured)
     def backtest(body: BacktestIn) -> dict[str, Any]:
         result = service.backtest(body.symbol, body.timeframe or service.timeframe, body.candles,
-                                  body.risk.to_settings(), body.initial_balance)
+                                  body.risk.to_settings(), body.initial_balance, body.include_costs)
         return ok(result)
 
     return app

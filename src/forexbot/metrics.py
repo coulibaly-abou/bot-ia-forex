@@ -6,7 +6,7 @@ from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 
 from forexbot.instruments import get_instrument, pnl_usd
-from forexbot.models import ClosedTrade, Profile
+from forexbot.models import ClosedTrade, Position, Profile
 
 
 @dataclass(frozen=True)
@@ -18,6 +18,8 @@ class TradeStats:
     total_pnl_usd: float
     best_trade_usd: float
     worst_trade_usd: float
+    expectancy_usd: float = 0.0
+    avg_r: float | None = None
 
 
 @dataclass(frozen=True)
@@ -44,10 +46,24 @@ class PortfolioSnapshot:
     stats: TradeStats
 
 
+def risk_usd(position: Position) -> float:
+    """Perte en USD si le stop initial avait été touché (1 R)."""
+    instrument = get_instrument(position.symbol)
+    return abs(pnl_usd(instrument, position.side, position.entry_price, position.initial_stop, position.lots))
+
+
+def r_multiple(trade: ClosedTrade) -> float | None:
+    """Résultat exprimé en multiples du risque pris : +2 R = gagné deux fois la mise risquée."""
+    risk = risk_usd(trade.position)
+    return trade.pnl_usd / risk if risk > 0 else None
+
+
 def trade_stats(history: Iterable[ClosedTrade]) -> TradeStats:
-    pnls = [t.pnl_usd for t in history]
+    trades = list(history)
+    pnls = [t.pnl_usd for t in trades]
     if not pnls:
         return TradeStats(0, 0, 0.0, None, 0.0, 0.0, 0.0)
+    r_values = [r for r in (r_multiple(t) for t in trades) if r is not None]
     gains = sum(p for p in pnls if p > 0)
     losses = -sum(p for p in pnls if p < 0)
     wins = sum(1 for p in pnls if p > 0)
@@ -59,6 +75,8 @@ def trade_stats(history: Iterable[ClosedTrade]) -> TradeStats:
         total_pnl_usd=round(sum(pnls), 2),
         best_trade_usd=round(max(pnls), 2),
         worst_trade_usd=round(min(pnls), 2),
+        expectancy_usd=round(sum(pnls) / len(pnls), 2),
+        avg_r=round(sum(r_values) / len(r_values), 3) if r_values else None,
     )
 
 

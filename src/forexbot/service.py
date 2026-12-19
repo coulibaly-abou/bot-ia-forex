@@ -11,7 +11,7 @@ from typing import Any
 
 from forexbot.backtest import BacktestResult, run_backtest
 from forexbot.broker import open_position
-from forexbot.engine import CycleReport, run_profile_cycle
+from forexbot.engine import CycleReport, record_entry_context, run_profile_cycle
 from forexbot.instruments import get_instrument
 from forexbot.metrics import portfolio_snapshot
 from forexbot.models import Alert, AlertLevel, Position, Profile, RiskSettings, Side, TrendReport
@@ -78,9 +78,9 @@ class BotService:
         return analyze_trend(get_instrument(symbol).symbol, candles, tf)
 
     def backtest(self, symbol: str, timeframe: str, count: int, risk: RiskSettings,
-                 initial_balance: float) -> BacktestResult:
+                 initial_balance: float, include_costs: bool = True) -> BacktestResult:
         candles = self.provider.get_candles(symbol, timeframe, count)
-        return run_backtest(symbol, candles, timeframe, risk, initial_balance)
+        return run_backtest(symbol, candles, timeframe, risk, initial_balance, include_costs)
 
     def open_manual_position(self, profile_id: str, symbol: str, side: Side, lots: float,
                              stop: float | None, target: float | None) -> Position:
@@ -98,6 +98,8 @@ class BotService:
                 target if target is not None else auto_target,
                 trend.as_of,
             )
+            new_profile = record_entry_context(new_profile, position.id, trend)
+            position = new_profile.position_by_id(position.id)
             if profile.mt5_demo:
                 new_profile, alert = send_opening(new_profile, position, self._broker())
                 if alert.level is AlertLevel.URGENT:

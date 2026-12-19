@@ -10,11 +10,14 @@
 from __future__ import annotations
 
 import argparse
+import csv
 import json
 import sys
 from collections.abc import Sequence
+from pathlib import Path
 
 from forexbot.models import RiskSettings
+from forexbot.performance import JOURNAL_COLUMNS, journal_rows, performance_report
 from forexbot.providers import TIMEFRAMES
 from forexbot.service import BotService, to_jsonable
 from forexbot.settings import build_service, load_settings
@@ -33,6 +36,14 @@ def _emit(data: object) -> None:
     sys.stdout.write(json.dumps(to_jsonable(data), ensure_ascii=False, indent=2) + "\n")
 
 
+def _write_csv(path: Path, rows: list[dict[str, object]]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("w", encoding="utf-8-sig", newline="") as handle:  # utf-8-sig : Excel lit les accents
+        writer = csv.DictWriter(handle, fieldnames=JOURNAL_COLUMNS, delimiter=";")
+        writer.writeheader()
+        writer.writerows(rows)
+
+
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="forexbot", description="Bot IA Forex — simulation uniquement")
     parser.add_argument("--provider", help="yahoo, mt5, csv ou synthetic (sinon FOREXBOT_PROVIDER)")
@@ -49,6 +60,12 @@ def _parser() -> argparse.ArgumentParser:
     backtest.add_argument("--timeframe", choices=TIMEFRAMES)
     backtest.add_argument("--candles", type=int, default=1500)
     backtest.add_argument("--full", action="store_true", help="inclure la liste des trades et la courbe")
+    backtest.add_argument("--sans-frais", action="store_true", help="ne pas compter le spread (résultat optimiste)")
+    perf = sub.add_parser("performance", help="rapport de performance des profils")
+    perf.add_argument("--profile", help="un seul profil (sinon tous)")
+    journal = sub.add_parser("journal", help="journal des trades clôturés d'un profil")
+    journal.add_argument("--profile", required=True)
+    journal.add_argument("--csv", help="chemin du fichier CSV à écrire (sinon affichage JSON)")
     sub.add_parser("demo", help="créer les profils de démonstration")
     sub.add_parser("mt5-check", help="vérifier la connexion au compte DÉMO MetaTrader 5")
     mt5_profile = sub.add_parser("mt5-profile", help="créer un profil qui passe ses ordres sur le compte démo MT5")
@@ -80,7 +97,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         _emit(service.trend(args.symbol, args.timeframe))
     elif args.command == "backtest":
         result = service.backtest(args.symbol, args.timeframe or service.timeframe, args.candles,
-                                  RiskSettings(), 10_000.0)
+                                  RiskSettings(), 10_000.0, include_costs=not args.sans_frais)
         data = to_jsonable(result)
         if not args.full:
             data = {k: v for k, v in data.items() if k not in ("trades", "equity_curve")}
@@ -91,6 +108,17 @@ def main(argv: Sequence[str] | None = None) -> int:
             if not service.repository.exists(pid):
                 created.append(service.create_profile(pid, name, balance, watchlist, risk))
         _emit({"created": [p.id for p in created], "profiles": [p.id for p in service.repository.find_all()]})
+    elif args.command == "performance":
+        profiles = ([service.repository.find_by_id(args.profile)] if args.profile
+                    else service.repository.find_all())
+        _emit([performance_report(p) for p in profiles])
+    elif args.command == "journal":
+        rows = journal_rows(service.repository.find_by_id(args.profile))
+        if args.csv:
+            _write_csv(Path(args.csv), rows)
+            _emit({"fichier": args.csv, "trades": len(rows)})
+        else:
+            _emit(rows)
     elif args.command == "mt5-check":
         _emit(service.mt5_account())
     elif args.command == "mt5-profile":

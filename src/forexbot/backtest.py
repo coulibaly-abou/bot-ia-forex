@@ -2,7 +2,8 @@
 
 Il réutilise exactement les fonctions du cycle en direct (entrées, sorties,
 courtier fictif) : ce qui est mesuré ici est ce que le bot fait en simulation.
-Les frais et le spread ne sont pas modélisés, les résultats sont donc optimistes.
+Par défaut, chaque entrée paie le spread typique de la paire (prix d'entrée dégradé),
+ce qui couvre l'aller-retour. Le swap (frais de nuit) n'est pas modélisé.
 """
 
 from __future__ import annotations
@@ -11,7 +12,7 @@ from dataclasses import dataclass
 
 import pandas as pd
 
-from forexbot.broker import close_position
+from forexbot.broker import close_position, update_position
 from forexbot.engine import entries_blocked_by_drawdown, manage_position, try_entry, with_peak
 from forexbot.indicators import compute_indicators
 from forexbot.instruments import get_instrument
@@ -32,6 +33,7 @@ class BacktestResult:
     final_balance: float
     return_pct: float
     max_drawdown_pct: float
+    costs_included: bool
     stats: TradeStats
     trades: tuple[ClosedTrade, ...]
     equity_curve: tuple[float, ...]
@@ -43,6 +45,7 @@ def run_backtest(
     timeframe: str,
     risk: RiskSettings | None = None,
     initial_balance: float = 10_000.0,
+    include_costs: bool = True,
 ) -> BacktestResult:
     instrument = get_instrument(symbol)
     if initial_balance <= 0:
@@ -67,7 +70,10 @@ def run_backtest(
             closed_this_bar = closed_this_bar or trade is not None
         # Pas de nouvelle entrée sur la bougie d'une sortie, ni pendant le coupe-circuit de drawdown.
         if not closed_this_bar and entries_blocked_by_drawdown(profile, prices) is None:
-            profile, _, _ = try_entry(profile, last_trend)
+            profile, opened, _ = try_entry(profile, last_trend)
+            if opened is not None and include_costs:
+                worse_entry = opened.entry_price + opened.side.sign * instrument.spread_price
+                profile = update_position(profile, opened.id, entry_price=worse_entry)
         equity = portfolio_snapshot(profile, prices).equity
         profile = with_peak(profile, equity)
         equity_curve.append(equity)
@@ -85,6 +91,7 @@ def run_backtest(
         final_balance=profile.balance,
         return_pct=round((profile.balance / initial_balance - 1.0) * 100.0, 2),
         max_drawdown_pct=max_drawdown_pct([initial_balance, *equity_curve, profile.balance]),
+        costs_included=include_costs,
         stats=trade_stats(profile.history),
         trades=profile.history,
         equity_curve=tuple(equity_curve),
