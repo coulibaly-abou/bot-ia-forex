@@ -1,0 +1,304 @@
+{
+  "id": "BotForexIA00001",
+  "name": "Bot IA Forex — analyse et alertes (simulation)",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "5 7-22 * * 1-5"
+            }
+          ]
+        }
+      },
+      "id": "237efe3f-4c9a-5fec-bee5-7fbce7707382",
+      "name": "Chaque heure (lun-ven)",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        0
+      ]
+    },
+    {
+      "parameters": {},
+      "id": "0deb8a3b-237c-5a7b-8373-5f7fb6babdd8",
+      "name": "Test manuel",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        200
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "return [{ json: {\n  bot_url: 'http://host.docker.internal:8010',\n  destinataire: 'ton.adresse@exemple.com',\n  heure_recap: 18,\n  modele: 'claude-haiku-5-5'\n} }];"
+      },
+      "id": "3f6bfcdb-b9c7-5eeb-80d9-976572320432",
+      "name": "Paramètres",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        220,
+        100
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $json.bot_url }}/cycle",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "{}",
+        "options": {
+          "timeout": 180000
+        }
+      },
+      "id": "aaa5027e-b7e7-5d1e-864e-db55a5daa43a",
+      "name": "Lancer le cycle d'analyse",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        440,
+        100
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "ForexBotApiKey01",
+          "name": "Bot Forex (clé API)"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 2,
+      "waitBetweenTries": 5000,
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "const p = $('Paramètres').first().json;\nconst r = $input.first().json;\nconst heure = Number(new Date().toLocaleString('en-US', { timeZone: 'Europe/Paris', hour: 'numeric', hour12: false }));\nconst manuel = $('Test manuel').isExecuted;\nif (!r || r.success !== true) {\n  // API éteinte (PC redémarré...) : un seul e-mail d'erreur par jour, à l'heure du récap, pas toutes les heures.\n  return [{ json: { ...p, envoyer: manuel || heure === p.heure_recap,\n    erreur: (r && (r.error || r.message)) || 'Bot injoignable', claude: null } }];\n}\nconst d = r.data;\nconst mouvements = d.reports.reduce((n, x) => n + x.opened.length + x.closed.length, 0);\nconst envoyer = d.alerts_total > 0 || mouvements > 0 || heure === p.heure_recap;\n\nconst resume = d.reports.map(x => ({\n  profil: x.profile_name,\n  equite_usd: x.snapshot.equity,\n  performance_pct: x.snapshot.return_pct,\n  baisse_depuis_plus_haut_pct: x.snapshot.drawdown_pct,\n  positions: x.snapshot.open_positions.map(o => ({ symbole: o.symbol, sens: o.side, lots: o.lots,\n    entree: o.entry_price, cours: o.current_price, stop: o.stop_loss, objectif: o.take_profit, pnl_usd: o.unrealized_usd })),\n  alertes: x.alerts.map(a => `[${a.level}] ${a.message}`),\n  tendances: x.trends.map(t => `${t.symbol} ${t.direction} (score ${t.score}, RSI ${Math.round(t.rsi)}, ADX ${Math.round(t.adx)})`),\n  erreurs: x.errors,\n}));\n\nconst consignes = `Tu es l'analyste d'un bot de trading Forex qui fonctionne UNIQUEMENT en simulation (paper trading, compte fictif).\nExplique en français simple, pour un débutant, ce que le bot a décidé à ce cycle et pourquoi :\n- pour chaque profil : état du portefeuille, positions coupées ou ouvertes, stops remontés ;\n- les tendances de marché importantes (haussier / baissier / neutre) ;\n- un point de vigilance sur le risque.\nRègles : ne promets jamais de gains, n'invente aucun prix, chiffre ni raison absents des données, reste court (250 mots max).\nLa taille d'une position vient uniquement de la règle de risque (perdre au plus un petit % fixe du capital si le stop\nest touché), jamais de la force de la tendance. Texte simple : titres courts, listes avec « - », gras avec **,\ntermine par : « Simulation uniquement — ce n'est pas un conseil en investissement. »`;\n\nconst claude = {\n  model: p.modele,\n  max_tokens: 1200,\n  ...(p.modele.startsWith('claude-haiku') ? { thinking: { type: 'disabled' } } : {}),\n  system: consignes,\n  messages: [{ role: 'user', content: 'Données du cycle (unité ' + d.timeframe + ') :\\n' + JSON.stringify(resume, null, 1) }],\n};\nreturn [{ json: { ...p, envoyer, erreur: null, donnees: d, claude } }];"
+      },
+      "id": "13b9ddb8-ac63-55f9-b725-7c5ced86b0ea",
+      "name": "Préparer l'analyse",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        660,
+        100
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose"
+          },
+          "conditions": [
+            {
+              "id": "envoyer",
+              "leftValue": "={{ $json.envoyer }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "4b7d1888-d306-511b-bf53-039f0ecc2328",
+      "name": "Quelque chose à signaler ?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        880,
+        100
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.anthropic.com/v1/messages",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "anthropicApi",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "anthropic-version",
+              "value": "2023-06-01"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.claude || {}) }}",
+        "options": {
+          "timeout": 120000
+        }
+      },
+      "id": "a4742aa4-ac7f-5235-b152-c8825dd97077",
+      "name": "Claude explique",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1100,
+        0
+      ],
+      "credentials": {
+        "anthropicApi": {
+          "id": "AnthropicApiKey01",
+          "name": "Anthropic (clé API)"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000,
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "const prep = $('Préparer l\\'analyse').first().json;\nconst c = $input.first().json || {};\nconst esc = s => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');\nconst texteIA = (c.content || []).filter(b => b.type === 'text').map(b => b.text).join('').trim();\n// Markdown simple de Claude -> HTML (le texte est échappé avant).\nconst md = bloc => {\n  const lignes = esc(bloc).split('\\n').map(l => l.replace(/\\*\\*(.+?)\\*\\*/g, '<b>$1</b>').replace(/^#+\\s*/, ''));\n  const puces = lignes.filter(l => /^\\s*[-*]\\s+/.test(l));\n  if (puces.length === lignes.length) return '<ul>' + lignes.map(l => '<li>' + l.replace(/^\\s*[-*]\\s+/, '') + '</li>').join('') + '</ul>';\n  if (puces.length && !/^\\s*[-*]\\s+/.test(lignes[0])) {\n    return '<p>' + lignes[0] + '</p><ul>' + lignes.slice(1).map(l => '<li>' + l.replace(/^\\s*[-*]\\s+/, '') + '</li>').join('') + '</ul>';\n  }\n  return '<p>' + lignes.join('<br>') + '</p>';\n};\n\nif (prep.erreur) {\n  return [{ json: { destinataire: prep.destinataire, sujet: '[Bot Forex] Bot injoignable',\n    html: `<p>Le cycle d'analyse n'a pas pu s'exécuter : <b>${esc(prep.erreur)}</b></p>\n<p>Vérifie que l'API tourne (python -m forexbot serve) et que la clé API est la bonne.</p>` } }];\n}\n\nconst d = prep.donnees;\nconst couleur = { urgent: '#c62828', attention: '#ef6c00', info: '#1565c0' };\nconst profils = d.reports.map(x => {\n  const s = x.snapshot;\n  const alertes = x.alerts.length\n    ? '<ul>' + x.alerts.map(a => `<li style=\"color:${couleur[a.level] || '#333'}\">${esc(a.message)}</li>`).join('') + '</ul>'\n    : '<p>Aucune action à ce cycle.</p>';\n  const lignes = s.open_positions.map(o => `<tr><td>${esc(o.symbol)}</td><td>${esc(o.side)}</td><td>${o.lots}</td>\n<td>${o.entry_price.toFixed(5)}</td><td>${o.current_price == null ? '?' : o.current_price.toFixed(5)}</td>\n<td>${o.stop_loss.toFixed(5)}</td><td>${o.unrealized_usd == null ? '?' : o.unrealized_usd.toFixed(2) + ' $'}</td></tr>`).join('');\n  const tableau = lignes ? `<table border=\"1\" cellpadding=\"4\" style=\"border-collapse:collapse;font-size:13px\">\n<tr><th>Paire</th><th>Sens</th><th>Lots</th><th>Entrée</th><th>Cours</th><th>Stop</th><th>Latent</th></tr>${lignes}</table>`\n    : '<p>Aucune position ouverte.</p>';\n  return `<h3>${esc(x.profile_name)} — ${s.equity.toFixed(2)} $ (${s.return_pct >= 0 ? '+' : ''}${s.return_pct} %)</h3>\n<p>Solde ${s.balance.toFixed(2)} $ · baisse depuis le plus haut ${s.drawdown_pct} % · ${s.stats.trades} trade(s), ${s.stats.win_rate_pct} % gagnants</p>\n${alertes}${tableau}`;\n}).join('<hr>');\n\nconst commentaire = texteIA\n  ? texteIA.split(/\\n{2,}/).map(md).join('')\n  : '<p><i>Commentaire IA indisponible pour ce cycle.</i></p>';\nconst sujet = d.urgent_total > 0\n  ? `[Bot Forex] ${d.urgent_total} action(s) urgente(s)`\n  : (d.alerts_total > 0 ? `[Bot Forex] ${d.alerts_total} alerte(s)` : '[Bot Forex] Récap du jour');\n\nreturn [{ json: { destinataire: prep.destinataire, sujet, html: `<div style=\"font-family:Arial,sans-serif;max-width:720px\">\n<h2>Bot IA Forex — cycle ${esc(d.timeframe)} (${esc(d.generated_at)})</h2>\n<h3>Analyse de l'IA</h3>${commentaire}<hr>${profils}\n<p style=\"color:#777;font-size:12px\">Simulation uniquement (paper trading). Aucun ordre réel n'est passé. Ce n'est pas un conseil en investissement.</p>\n</div>` } }];"
+      },
+      "id": "11edb7bc-f37d-53b1-8d1d-48d197c59d26",
+      "name": "Composer l'e-mail",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1320,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "fromEmail": "Bot IA Forex <ton.adresse@exemple.com>",
+        "toEmail": "={{ $json.destinataire }}",
+        "subject": "={{ $json.sujet }}",
+        "emailFormat": "html",
+        "html": "={{ $json.html }}",
+        "options": {
+          "appendAttribution": false
+        }
+      },
+      "id": "7bf1d881-7942-5da1-8c90-f8032d063cc2",
+      "name": "Envoyer l'e-mail",
+      "type": "n8n-nodes-base.emailSend",
+      "typeVersion": 2.1,
+      "position": [
+        1540,
+        0
+      ],
+      "credentials": {
+        "smtp": {
+          "id": "GmailSmtp00000001",
+          "name": "Gmail SMTP (envoi récap)"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Chaque heure (lun-ven)": {
+      "main": [
+        [
+          {
+            "node": "Paramètres",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Test manuel": {
+      "main": [
+        [
+          {
+            "node": "Paramètres",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Paramètres": {
+      "main": [
+        [
+          {
+            "node": "Lancer le cycle d'analyse",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Lancer le cycle d'analyse": {
+      "main": [
+        [
+          {
+            "node": "Préparer l'analyse",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Préparer l'analyse": {
+      "main": [
+        [
+          {
+            "node": "Quelque chose à signaler ?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Quelque chose à signaler ?": {
+      "main": [
+        [
+          {
+            "node": "Claude explique",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Claude explique": {
+      "main": [
+        [
+          {
+            "node": "Composer l'e-mail",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Composer l'e-mail": {
+      "main": [
+        [
+          {
+            "node": "Envoyer l'e-mail",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "Europe/Paris"
+  },
+  "pinData": {},
+  "active": false
+}
